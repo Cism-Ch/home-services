@@ -49,6 +49,10 @@ function createPrismaClient() {
   const adapter = new PrismaPg({
     connectionString,
     max: process.env.NODE_ENV === "production" ? 5 : 10,
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+    statement_timeout: 15_000,
+    application_name: "homeservices-web",
     ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
   });
 

@@ -46,6 +46,11 @@ export async function setProAvailabilityAction(
       return { data: null, error: authRes.error }
     }
 
+    const rateLimit = await enforceRateLimit("availabilityMutation", authRes.user.id)
+    if (!rateLimit.allowed) {
+      return { data: null, error: rateLimit.error }
+    }
+
     const parsed = setProAvailabilitySchema.safeParse({ proId, status })
     if (!parsed.success) {
       return {

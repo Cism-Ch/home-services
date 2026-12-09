@@ -10,23 +10,29 @@
 
 ```
 +-------------------------+  +-------------------------+  +-------------------------+
-|    [>] IN PROGRESS      |  |    [x] SPRINT 18 DONE   |  |       [X] ARCHIVES      |
+|    [>] IN PROGRESS      |  |    [x] SPRINT 19 DONE   |  |       [X] ARCHIVES      |
 +-------------------------+  +-------------------------+  +-------------------------+
-| (Aucune tache active)   |  | [x] TASK-UI18-SVC-MODAL |  | Sprint 02-12 (40 tasks) |
-|                         |  |                         |  | Sprint 13-17 (22 tasks) |
-|                         |  |                         |  | (Full Archive Logged)   |
+| (Aucune tache active)   |  | [x] TASK-SEC19-DB-RLS   |  | Sprint 02-12 (40 tasks) |
+|                         |  | [x] TASK-SEC19-WAF-RL   |  | Sprint 13-18 (23 tasks) |
+|                         |  | [x] TASK-SEC19-DASH     |  | (Full Archive Logged)   |
 +-------------------------+  +-------------------------+  +-------------------------+
 ```
 
 ---
 
-## Completed Sprint 18: Refonte Modale Paysage Prestations, Modeles Rapides Complets, Filigranes & Lueurs Orangees (100/100 PASS)
+## Completed Sprint 19: Audit & Remediation Securite (DB/RLS, Coupe-Feu/Anti-DDoS, Rate-Limit & Dashboard Securite/DevOps) (100/100 PASS)
 
-### [x] `TASK-UI18-SVC-MODAL-01` — Modeles Rapides 20 Categories & Modale Paysage Responsive avec Filigranes
-- [x] Completer `src/lib/service-templates.ts` avec `categoryId` exact et des modeles FCFA pour les 20 categories (25 modeles dont `securite`, `maconnerie`, `jardinage` + modeles complementaires).
-- [x] Ajouter `.no-scrollbar` dans `src/app/globals.css` pour masquer les barres de defilement dans la modale.
-- [x] Refondre `src/components/dashboard/create-service-dialog.tsx` : choix de categorie en premier filtrant les modeles rapides, mise en page paysage (`lg:max-w-5xl`) a marges uniformes (`p-5 sm:p-6`), illustration metier agrandie, filigranes d'icones par categorie (cards + grand fond de modale) et lueurs orangees radiales GPU.
-- [x] Valider via `python evals/run_fullstack_eval.py` (`100/100 PASS`).
+### [x] `TASK-SEC19-DB-RLS-01` — Audit & Remediation Base de Donnees, RLS & Connexions Supabase
+- [x] Verrouiller `public._prisma_migrations` (RLS + `REVOKE ALL FROM anon, authenticated, PUBLIC`), appliquer `ALTER DEFAULT PRIVILEGES`, creer la table `security_events` (RLS strict) et deployer la migration sur Supabase (`15/15` tables RLS ON, `0` fuite ecriture).
+- [x] Durcir `src/lib/prisma.ts` (`connectionTimeoutMillis`, `idleTimeoutMillis`, `statement_timeout`) et verifier via audit SQL live.
+
+### [x] `TASK-SEC19-WAF-RL-01` — Coupe-Feu, Anti-DDoS, Anti-BruteForce & Rate-Limiting Etendu
+- [x] Creer `src/lib/security-firewall.ts` (filtre WAF chemins/probes, fenetre glissante anti-DDoS par IP, verrouillage progressif anti-brute-force, mode coupe-feu d'urgence, journalisation `SecurityEvent`).
+- [x] Activer le coupe-feu dans `src/proxy.ts` (couverture pages + `/api/*`), ajouter le fallback memoire + nouveaux buckets dans `src/lib/redis.ts` et couvrir toutes les Server Actions formulaires (`pro-catalog`, `availability`, `booking-status`, `admin`).
+
+### [x] `TASK-SEC19-DASH-01` — Dashboard Admin Securite, DevOps & Uptime + Audit Integrite
+- [x] Creer `/dashboard/admin/security`, `GET/POST /api/admin/security` (audit RLS live, metriques coupe-feu, IPs bloquees, journal evenements, sondes DevOps/Uptime) et le lien sidebar.
+- [x] Etendre `e2e/security-guards.spec.ts` (`8/8 PASS`), executer `python evals/run_fullstack_eval.py` (`100/100 PASS`) et produire l'audit `response-integrity-auditor`.
 
 ---
 
@@ -34,6 +40,7 @@
 
 | Date | Task ID | Title & Description | Created / Modified Files |
 | :--- | :--- | :--- | :--- |
+| 2026-11-22 | SPRINT-18 | Modale Paysage Prestations (`fixed` + `[R-UI-04]`), 25 Modeles Rapides (20 Metiers), Filigranes, Lueurs Orangees & 20 Illustrations Storyset JPG | `src/components/dashboard/create-service-dialog.tsx`, `src/lib/service-templates.ts`, `src/lib/category-illustrations.ts`, `public/images/services/*.jpg` |
 | 2026-11-22 | SPRINT-17 | Extension Catalogue Metiers (+10 Categories dont Luminaires separe de Domotique, Illustrations Flat, Templates FCFA & Seed Supabase) | `prisma/seed-data.ts`, `src/lib/category-illustrations.ts`, `src/lib/service-templates.ts`, `public/images/services/*` |
 | 2026-11-22 | SPRINT-16 | CRUD/Archivage Services, Proxy S3 `/api/upload`, Hero ShaderGradient, 10 Illustrations Metiers, Admin Health & Moderation KYC/Avis | `src/app/api/upload/*`, `src/app/dashboard/admin/health/*`, `src/components/marketing/hero-shader-background.tsx`, `src/lib/category-illustrations.ts`, `public/images/services/*` |
 | 2026-11-21 | SPRINT-15 | Correctifs Responsive Mobile (Drawer `/services`, Autocomplete, `CalendarCheck`, centrage mobile, Footer `2x2`) & Page `/pricing` Cover | `src/app/pricing/*`, `src/app/services/services-browser.tsx`, `src/components/service-autocomplete.tsx`, `src/components/site-footer.tsx`, `e2e/*` |

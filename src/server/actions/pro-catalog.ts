@@ -62,6 +62,11 @@ export async function createProServiceAction(
     return { data: null, error: authRes.error }
   }
 
+  const rateLimit = await enforceRateLimit("serviceMutation", authRes.user.id)
+  if (!rateLimit.allowed) {
+    return { data: null, error: rateLimit.error }
+  }
+
   const normalizedInput: CreateServiceInput = {
     ...input,
     durationUnit: normalizeDurationUnit(input.durationUnit),
@@ -153,6 +158,11 @@ export async function updateProServiceAction(
   const authRes = await requireProProfile()
   if (authRes.error !== null) {
     return { data: null, error: authRes.error }
+  }
+
+  const rateLimit = await enforceRateLimit("serviceMutation", authRes.user.id)
+  if (!rateLimit.allowed) {
+    return { data: null, error: rateLimit.error }
   }
 
   const parsedId = serviceIdSchema.safeParse(serviceId)
@@ -270,6 +280,11 @@ export async function deleteProServiceAction(
     return { data: null, error: authRes.error }
   }
 
+  const rateLimit = await enforceRateLimit("serviceMutation", authRes.user.id)
+  if (!rateLimit.allowed) {
+    return { data: null, error: rateLimit.error }
+  }
+
   const parsedId = serviceIdSchema.safeParse(serviceId)
   if (!parsedId.success) {
     return {
@@ -342,6 +357,11 @@ export async function updateProProfileAction(
   const authRes = await requireProProfile()
   if (authRes.error !== null) {
     return { data: null, error: authRes.error }
+  }
+
+  const rateLimit = await enforceRateLimit("profileMutation", authRes.user.id)
+  if (!rateLimit.allowed) {
+    return { data: null, error: rateLimit.error }
   }
 
   const parsed = proProfileSchema.safeParse(input)

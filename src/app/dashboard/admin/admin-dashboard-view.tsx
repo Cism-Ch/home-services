@@ -469,21 +469,29 @@ export function AdminDashboardView({ data }: { data: AdminDashboardData }) {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight break-words">
             Portail d&apos;Administration &amp; Gouvernance
           </h1>
           <p className="text-muted-foreground mt-2">
             Supervisez la vérification KYC des artisans, la modération des avis mutuels, le référentiel GEO et les revenus Paystack en FCFA.
           </p>
         </div>
-        <Button asChild variant="outline" className="gap-2 w-full sm:w-auto shrink-0">
-          <Link href="/dashboard/admin/health">
-            <Activity className="h-4 w-4 text-[hsl(var(--brand))]" />
-            Santé &amp; Uptime Stack
-          </Link>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto shrink-0">
+          <Button asChild variant="outline" className="gap-2 flex-1 sm:flex-none">
+            <Link href="/dashboard/admin/security">
+              <ShieldCheck className="h-4 w-4 text-emerald-600" />
+              Sécurité &amp; DevOps
+            </Link>
+          </Button>
+          <Button asChild variant="outline" className="gap-2 flex-1 sm:flex-none">
+            <Link href="/dashboard/admin/health">
+              <Activity className="h-4 w-4 text-[hsl(var(--brand))]" />
+              Santé &amp; Uptime
+            </Link>
+          </Button>
+        </div>
       </div>
 
       {/* KPIs Grid */}

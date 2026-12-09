@@ -6,3 +6,4 @@
 - [R-DB-02] Use a singleton client to prevent connection exhaustion on serverless runtimes.
 - [R-DB-03] Never perform destructive, unindexed mutations on large datasets.
 - [R-DB-04] Always isolate unique identifiers according to the database adapter specification.
+- [R-DB-05] Supabase RLS & Pool Hardening: Always enable RLS and revoke `anon`/`authenticated`/`PUBLIC` privileges on ALL `public` tables including `_prisma_migrations`, enforce `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated`, and set `connectionTimeoutMillis`, `idleTimeoutMillis`, and `statement_timeout` on the `PrismaPg` pool.

@@ -12,13 +12,22 @@ export const CATALOG_CACHE_KEYS = {
   PROFESSIONALS: "catalog:professionals:v1",
 } as const
 
-export type RateLimitAction = "booking" | "review" | "upload" | "checkout"
+export type RateLimitAction =
+  | "booking"
+  | "review"
+  | "upload"
+  | "checkout"
+  | "serviceMutation"
+  | "profileMutation"
+  | "availabilityMutation"
+  | "adminMutation"
 
 const RATE_LIMIT_MESSAGE =
   "Trop de requêtes effectuées. Veuillez patienter quelques instants avant de réessayer."
 
 let cachedRedisClient: Redis | null | undefined
 const cachedLimiters = new Map<RateLimitAction, Ratelimit>()
+const memoryFallbackBuckets = new Map<string, { count: number; resetAt: number }>()
 
 /**
  * Retourne l'instance singleton Upstash Redis REST ou null si les identifiants sont absents.
@@ -99,23 +108,27 @@ export async function invalidateCatalogCache(): Promise<void> {
   }
 }
 
+const LIMITER_CONFIG: Record<
+  RateLimitAction,
+  { requests: number; window: "10 m" | "1 h"; windowMs: number; prefix: string }
+> = {
+  booking: { requests: 10, window: "10 m", windowMs: 600_000, prefix: "hs:rl:booking" },
+  review: { requests: 10, window: "1 h", windowMs: 3_600_000, prefix: "hs:rl:review" },
+  upload: { requests: 20, window: "10 m", windowMs: 600_000, prefix: "hs:rl:upload" },
+  checkout: { requests: 5, window: "10 m", windowMs: 600_000, prefix: "hs:rl:checkout" },
+  serviceMutation: { requests: 25, window: "10 m", windowMs: 600_000, prefix: "hs:rl:service" },
+  profileMutation: { requests: 15, window: "10 m", windowMs: 600_000, prefix: "hs:rl:profile" },
+  availabilityMutation: { requests: 30, window: "10 m", windowMs: 600_000, prefix: "hs:rl:avail" },
+  adminMutation: { requests: 60, window: "10 m", windowMs: 600_000, prefix: "hs:rl:admin" },
+}
+
 function getRateLimiter(action: RateLimitAction, redis: Redis): Ratelimit {
   const existing = cachedLimiters.get(action)
   if (existing) {
     return existing
   }
 
-  const limiterConfig: Record<
-    RateLimitAction,
-    { requests: number; window: "10 m" | "1 h"; prefix: string }
-  > = {
-    booking: { requests: 10, window: "10 m", prefix: "hs:rl:booking" },
-    review: { requests: 10, window: "1 h", prefix: "hs:rl:review" },
-    upload: { requests: 20, window: "10 m", prefix: "hs:rl:upload" },
-    checkout: { requests: 5, window: "10 m", prefix: "hs:rl:checkout" },
-  }
-
-  const cfg = limiterConfig[action]
+  const cfg = LIMITER_CONFIG[action]
   const instance = new Ratelimit({
     redis,
     limiter: Ratelimit.slidingWindow(cfg.requests, cfg.window),
@@ -126,9 +139,35 @@ function getRateLimiter(action: RateLimitAction, redis: Redis): Ratelimit {
   return instance
 }
 
+function enforceMemoryFallbackLimit(
+  action: RateLimitAction,
+  identifier: string
+): { allowed: boolean; error: string | null } {
+  const cfg = LIMITER_CONFIG[action]
+  const key = `${cfg.prefix}:${identifier}`
+  const now = Date.now()
+
+  if (memoryFallbackBuckets.size > 1500) {
+    memoryFallbackBuckets.clear()
+  }
+
+  const existing = memoryFallbackBuckets.get(key)
+  if (!existing || existing.resetAt <= now) {
+    memoryFallbackBuckets.set(key, { count: 1, resetAt: now + cfg.windowMs })
+    return { allowed: true, error: null }
+  }
+
+  existing.count += 1
+  if (existing.count > cfg.requests) {
+    return { allowed: false, error: RATE_LIMIT_MESSAGE }
+  }
+
+  return { allowed: true, error: null }
+}
+
 /**
  * Applique un rate limiting par utilisateur/identifiant sur les Server Actions critiques.
- * Adopte une strategie fail-open si Redis est non configure ou temporairement injoignable.
+ * Utilise Upstash Redis en priorité avec secours mémoire borné si Redis est indisponible.
  */
 export async function enforceRateLimit(
   action: RateLimitAction,
@@ -136,7 +175,7 @@ export async function enforceRateLimit(
 ): Promise<{ allowed: boolean; error: string | null }> {
   const redis = getRedisClient()
   if (!redis) {
-    return { allowed: true, error: null }
+    return enforceMemoryFallbackLimit(action, identifier)
   }
 
   try {
@@ -152,7 +191,7 @@ export async function enforceRateLimit(
 
     return { allowed: true, error: null }
   } catch (err) {
-    console.warn("[redis] Verification rate limit impossible, mode fail-open:", err)
-    return { allowed: true, error: null }
+    console.warn("[redis] Verification rate limit impossible, bascule memoire:", err)
+    return enforceMemoryFallbackLimit(action, identifier)
   }
 }

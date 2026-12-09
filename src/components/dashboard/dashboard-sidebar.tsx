@@ -16,6 +16,7 @@ import {
   Clock,
   Menu,
   ShieldCheck,
+  ShieldAlert,
   Activity,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -270,6 +271,12 @@ export function DashboardSidebar({ user }: { user: SidebarUserProps }) {
       label: "Gouvernance & KYC",
       icon: ShieldCheck,
       exact: true,
+    },
+    {
+      href: "/dashboard/admin/security",
+      label: "Sécurité & DevOps",
+      icon: ShieldAlert,
+      exact: false,
     },
     {
       href: "/dashboard/admin/health",

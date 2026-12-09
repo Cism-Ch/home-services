@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
-import { invalidateCatalogCache } from "@/lib/redis"
+import { enforceRateLimit, invalidateCatalogCache } from "@/lib/redis"
 import { generateTigrisReadUrl } from "@/lib/storage"
 import { requireActionSession } from "@/server/auth-guard"
 
@@ -58,6 +58,11 @@ export async function verifyProKycAction(
     return { data: null, error: authRes.error }
   }
 
+  const rateLimit = await enforceRateLimit("adminMutation", authRes.user.id)
+  if (!rateLimit.allowed) {
+    return { data: null, error: rateLimit.error }
+  }
+
   const parsedId = entityIdSchema.safeParse(proProfileId)
   const parsedDecision = kycDecisionSchema.safeParse(decision)
   if (!parsedId.success || !parsedDecision.success) {
@@ -103,6 +108,11 @@ export async function getKycSignedDocumentUrlAction(
   const authRes = await requireActionSession(["admin"])
   if (authRes.error !== null) {
     return { data: null, error: authRes.error }
+  }
+
+  const rateLimit = await enforceRateLimit("adminMutation", authRes.user.id)
+  if (!rateLimit.allowed) {
+    return { data: null, error: rateLimit.error }
   }
 
   const parsedId = entityIdSchema.safeParse(proProfileId)

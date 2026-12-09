@@ -288,3 +288,21 @@ model Subscription {
   @@index([userId, status])
   @@map("subscriptions")
 }
+
+// Modèle SecurityEvent - Journal persistant des événements coupe-feu, anti-DDoS et anti-brute-force
+model SecurityEvent {
+  id        String   @id @default(uuid())
+  eventType String   // "WAF_BLOCK" | "RATE_LIMIT" | "BRUTE_FORCE_LOCKOUT" | "LOCKDOWN_BLOCK" | "ADMIN_ACTION"
+  severity  String   @default("MEDIUM") // "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
+  ipAddress String
+  path      String
+  method    String   @default("GET")
+  reason    String
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([eventType, createdAt])
+  @@index([ipAddress, createdAt])
+  @@map("security_events")
+}

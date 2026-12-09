@@ -134,4 +134,21 @@ test.describe("HomeServices - Controles Defensifs & Securite Applicative", () =>
       expect(res.status()).toBe(200)
     }
   })
+
+  test("8. Coupe-Feu WAF bloque les scans sensibles et protege /api/admin/security", async ({
+    request,
+  }) => {
+    const envProbe = await request.get("/.env")
+    expect(envProbe.status()).toBe(403)
+    expect(envProbe.headers()["x-firewall-action"]).toBe("WAF_BLOCK")
+
+    const wpProbe = await request.get("/wp-login.php")
+    expect(wpProbe.status()).toBe(403)
+
+    const sqliProbe = await request.get("/services?q=1%20UNION%20SELECT%20password%20FROM%20users")
+    expect(sqliProbe.status()).toBe(403)
+
+    const unauthSecurityApi = await request.get("/api/admin/security")
+    expect(unauthSecurityApi.status()).toBe(403)
+  })
 })

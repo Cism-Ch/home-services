@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
-import { invalidateCatalogCache } from "@/lib/redis"
+import { enforceRateLimit, invalidateCatalogCache } from "@/lib/redis"
 import {
   normalizeMaxConcurrent,
   normalizeOrganizationType,
@@ -59,6 +59,11 @@ export async function saveProTimeSlotsAction(
   const authRes = await requireProProfile()
   if (authRes.error !== null) {
     return { data: null, error: authRes.error }
+  }
+
+  const rateLimit = await enforceRateLimit("availabilityMutation", authRes.user.id)
+  if (!rateLimit.allowed) {
+    return { data: null, error: rateLimit.error }
   }
 
   const parsed = saveScheduleSchema.safeParse(slots)
