@@ -45,9 +45,10 @@ CORE_ENGINE_FILES = [
 ]
 
 ALLOWED_SYNC_EVAL_FILES = {
-    "memory_engine.py", "reset_rsi.py", "rsi_orchestrator.py",
-    "run_fullstack_eval.py", "security_audit.py", "stack_inspector.py",
-    "telemetry_hook.py", "version_manager.py", "tests/test_evals.py"
+    "cognitive_heartbeat.py", "handoff_bus.py", "memory_engine.py", "memory_journal.py", "reset_rsi.py",
+    "rsi_orchestrator.py", "run_fullstack_eval.py", "security_audit.py",
+    "stack_inspector.py", "telemetry_hook.py", "version_manager.py",
+    "tests/test_evals.py", "tests/test_memory_autocap.py"
 }
 
 FORBIDDEN_SYSTEM_DIR_NAMES = {
@@ -68,6 +69,7 @@ EPHEMERAL_GITIGNORE_ENTRIES = [
     ".agents/telemetry/active_session.json",
     ".agents/telemetry/cognitive_state.json",
     ".agents/telemetry/sync_targets.json",
+    ".agents/telemetry/telemetry_history.jsonl",
     "__pycache__/",
     "*.pyc",
 ]
@@ -381,6 +383,9 @@ def sync_protocol_to_target(target_path_str: str, init_mode: bool = False) -> No
     target_telemetry_dir = target_dir / ".agents" / "telemetry"
     target_telemetry_dir.mkdir(parents=True, exist_ok=True)
 
+    target_memory_dir = target_dir / "docs" / "memory"
+    target_memory_dir.mkdir(parents=True, exist_ok=True)
+
     target_archive_dir = target_dir / "docs" / "archive" / "tasks"
     target_archive_dir.mkdir(parents=True, exist_ok=True)
 
@@ -434,6 +439,7 @@ def sync_protocol_to_target(target_path_str: str, init_mode: bool = False) -> No
                 "rsi:guardrail": "python evals/rsi_orchestrator.py --guardrail",
                 "rsi:map": "python evals/stack_inspector.py --map",
                 "rsi:memory": "python evals/memory_engine.py --audit",
+                "rsi:journal": "python evals/memory_journal.py list",
                 "rsi:security": "python evals/security_audit.py",
                 "rsi:verify": "python evals/telemetry_hook.py --verify-contract",
             }

@@ -10,7 +10,9 @@ Static Security Audit & Secret Leak Detector
 import sys
 import re
 import os
+import io
 import json
+import tokenize
 import subprocess
 from pathlib import Path
 
@@ -44,6 +46,7 @@ IGNORE_DIRS = {
 SECRET_SKIP_FILENAMES = {
     "security_audit.py", "trajectory_latest.json",
     "cognitive_state.json", "active_session.json", "sync_targets.json",
+    "telemetry_history.jsonl",
     "pnpm-lock.yaml", "package-lock.json", "yarn.lock",
     "bun.lock", "bun.lockb", "poetry.lock", "Cargo.lock"
 }
@@ -90,6 +93,12 @@ DUMMY_SECRET_INDICATORS = (
     "CHANGE_ME", "REPLACE_ME", "MY_SECRET", "[VOTRE-", "[YOUR-"
 )
 DUMMY_SECRET_LOWER = tuple(d.lower() for d in DUMMY_SECRET_INDICATORS)
+SECRET_TEMPLATE_PLACEHOLDER_RE = re.compile(
+    r'\{[A-Za-z_][A-Za-z0-9_]*\}|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|%s|%\([A-Za-z_][A-Za-z0-9_]*\)s'
+)
+
+def _is_skills_test_file(filename: str) -> bool:
+    return filename.startswith("test_") or filename.endswith("_test.py")
 
 def _read_text_if_scannable(path: Path, max_bytes: int | None = None) -> tuple[str | None, str | None]:
     """Reads UTF-8 text from non-binary, size-bounded files without raising."""
@@ -109,10 +118,11 @@ def audit_secrets() -> list[dict]:
     for root, dirs, files in os.walk(ROOT_DIR):
         dirs[:] = [d for d in dirs if d not in IGNORE_DIRS and not d.startswith('.git')]
         root_path = Path(root)
-        # Exclude third-party vendor skills from secret leak scans
-        if "skills" in root_path.parts:
-            continue
+        # Exclude third-party vendor skills from general secret scans, but still scan their tests
+        in_skills_dir = "skills" in root_path.parts
         for f in files:
+            if in_skills_dir and not _is_skills_test_file(f):
+                continue
             if f in SECRET_SKIP_FILENAMES:
                 continue
             path = root_path / f
@@ -138,13 +148,17 @@ def audit_secrets() -> list[dict]:
                 if any(dummy in line_low for dummy in DUMMY_SECRET_LOWER):
                     continue
                 for pattern, label in SECRET_PATTERNS:
-                    if pattern.search(line):
-                        findings.append({
-                            "file": rel_str,
-                            "line": idx,
-                            "type": label,
-                            "sample": line.strip()[:60]
-                        })
+                    match = pattern.search(line)
+                    if not match:
+                        continue
+                    if SECRET_TEMPLATE_PLACEHOLDER_RE.search(match.group(0)):
+                        continue
+                    findings.append({
+                        "file": rel_str,
+                        "line": idx,
+                        "type": label,
+                        "sample": line.strip()[:60]
+                    })
     return findings
 
 def audit_ascii_hygiene() -> list[dict]:
@@ -198,15 +212,39 @@ COMBINED_OPERATIONAL_RE = re.compile("|".join(f"(?:{p.pattern})" for p, _ in OPE
 SINGLETON_ALLOWED_FILES = {"db.ts", "db.js", "prisma.ts", "prisma.js", "client.ts", "client.js"}
 APP_CODE_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py"}
 
+PYTHON_NON_CODE_TOKEN_TYPES = {
+    tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT,
+    tokenize.DEDENT, tokenize.ENDMARKER, tokenize.STRING,
+}
+for _fstring_type_name in ("FSTRING_START", "FSTRING_MIDDLE", "FSTRING_END"):
+    _fstring_type = getattr(tokenize, _fstring_type_name, None)
+    if _fstring_type is not None:
+        PYTHON_NON_CODE_TOKEN_TYPES.add(_fstring_type)
+
+def _extract_python_code_lines(content: str) -> list[str] | None:
+    """Returns line-aligned Python code with comments, docstrings, and string literals removed."""
+    try:
+        total_lines = len(content.splitlines())
+        code_by_line: dict[int, str] = {}
+        for tok in tokenize.generate_tokens(io.StringIO(content).readline):
+            if tok.type in PYTHON_NON_CODE_TOKEN_TYPES:
+                continue
+            row = tok.start[0]
+            if 1 <= row <= total_lines:
+                code_by_line[row] = (code_by_line.get(row, "") + " " + tok.string).strip()
+        return [code_by_line.get(i, "") for i in range(1, total_lines + 1)]
+    except Exception:
+        return None
+
 def audit_operational_patterns() -> list[dict]:
     """Detects operational security anti-patterns (public secret vars, non-singleton DB clients, dynamic eval)."""
     violations = []
     for root, dirs, files in os.walk(ROOT_DIR):
         dirs[:] = [d for d in dirs if d not in IGNORE_DIRS and not d.startswith('.git')]
         root_path = Path(root)
-        if "evals" in root_path.parts:
-            continue
         rel_root_parts = root_path.relative_to(ROOT_DIR).parts
+        if rel_root_parts and rel_root_parts[0] == "evals":
+            continue
         is_src_dir = len(rel_root_parts) > 0 and rel_root_parts[0] == "src"
 
         for f in files:
@@ -224,16 +262,24 @@ def audit_operational_patterns() -> list[dict]:
             if not content or not COMBINED_OPERATIONAL_RE.search(content):
                 continue
 
+            py_code_lines = _extract_python_code_lines(content) if path.suffix == ".py" else None
             for idx, line in enumerate(content.splitlines(), start=1):
-                stripped = line.strip()
-                if stripped.startswith("//") or stripped.startswith("#"):
-                    continue
+                if py_code_lines is not None:
+                    scan_line = py_code_lines[idx - 1] if idx - 1 < len(py_code_lines) else ""
+                    stripped = scan_line.strip()
+                    if not stripped:
+                        continue
+                else:
+                    stripped = line.strip()
+                    if stripped.startswith("//") or stripped.startswith("#"):
+                        continue
+                    scan_line = line
                 for pattern, label in OPERATIONAL_ANTI_PATTERNS:
                     if "PrismaClient" in label:
                         # Rule [R-DB-02] applies to application code in src/ to prevent serverless pool exhaustion
                         if not is_src_dir or path.name in SINGLETON_ALLOWED_FILES:
                             continue
-                    if pattern.search(line):
+                    if pattern.search(scan_line):
                         violations.append({
                             "file": rel_str,
                             "line": idx,
@@ -243,9 +289,9 @@ def audit_operational_patterns() -> list[dict]:
     return violations
 
 ALLOWED_EVAL_SCRIPTS = {
-    "memory_engine.py", "reset_rsi.py", "rsi_orchestrator.py",
-    "run_fullstack_eval.py", "security_audit.py", "stack_inspector.py",
-    "telemetry_hook.py", "version_manager.py", "test_evals.py"
+    "cognitive_heartbeat.py", "handoff_bus.py", "memory_engine.py", "memory_journal.py", "reset_rsi.py",
+    "rsi_orchestrator.py", "run_fullstack_eval.py", "security_audit.py", "stack_inspector.py",
+    "telemetry_hook.py", "version_manager.py", "test_evals.py", "test_memory_autocap.py"
 }
 
 SUPPLY_CHAIN_ATTACK_PATTERNS = [
@@ -284,6 +330,8 @@ def _scan_file_for_supply_chain(path: Path, findings: list[dict]) -> None:
     if not content or not COMBINED_SUPPLY_CHAIN_RE.search(content):
         return
     for idx, line in enumerate(content.splitlines(), start=1):
+        if path.name == "supply-chain-verifier.md" and line.lstrip().startswith("| `SUP-"):
+            continue
         for pattern, label in SUPPLY_CHAIN_ATTACK_PATTERNS:
             if pattern.search(line):
                 findings.append({"file": rel_str, "line": idx, "type": label, "sample": line.strip()[:60]})

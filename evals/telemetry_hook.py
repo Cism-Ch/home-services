@@ -532,6 +532,48 @@ def _record_standalone_state(
     print(f"[OK] [RSI Telemetry] Recorded run_{run_num:03d} ({telemetry_source}) into {STATE_FILE}")
 
 
+def _append_telemetry_history(traj_data: dict, task_id: str, task_title: str, sprint_id: str,
+                              agent_name: str, model: str, attempts: int, duration_sec: float,
+                              useful_actions: int, wasted_actions: int, prompt_tokens: int,
+                              output_tokens: int, cached_tokens: int, telemetry_source: str,
+                              scope_drift_count: int, injected_rules: list) -> None:
+    """Appends a rotated run record to gitignored .agents/telemetry/telemetry_history.jsonl."""
+    try:
+        import memory_journal
+        eval_score = float(traj_data.get("total_score", 100))
+        is_success = traj_data.get("status", "PASS") == "PASS" and eval_score >= 100
+        entry = {
+            "kind": "RUN",
+            "project": ROOT_DIR.name,
+            "task_id": task_id,
+            "task_title": task_title,
+            "sprint_id": sprint_id,
+            "agent_name": agent_name,
+            "model": model,
+            "attempts_count": attempts,
+            "duration_sec": duration_sec,
+            "eval_score": eval_score,
+            "status": "SUCCESS" if is_success else "FAIL",
+            "telemetry_source": telemetry_source,
+            "prompt_tokens": prompt_tokens,
+            "output_tokens": output_tokens,
+            "cached_tokens": cached_tokens,
+            "useful_actions": useful_actions,
+            "wasted_actions": wasted_actions,
+            "estimated_cost_usd": _estimate_run_cost(model, prompt_tokens, output_tokens, cached_tokens),
+            "failed_steps": [
+                str(s.get("step", "unknown"))
+                for s in traj_data.get("failed_steps", [])
+                if isinstance(s, dict)
+            ],
+            "injected_rule_ids": [str(r) for r in injected_rules],
+            "scope_drift_count": scope_drift_count,
+        }
+        memory_journal.append_telemetry_history(entry)
+    except Exception:
+        pass
+
+
 def record_latest_eval(attempts: int = 1, agent_name: str = "antigravity-agent", model: Optional[str] = None) -> None:
     """Reads trajectory_latest.json + active_session.json + live transcript and persists cognitive telemetry."""
     if not TRAJECTORY_LOG.exists():
@@ -589,6 +631,25 @@ def record_latest_eval(attempts: int = 1, agent_name: str = "antigravity-agent",
         useful_actions = max(1, len(traj_data.get("checks", [])) or 4)
         wasted_actions = len(traj_data.get("failed_steps", [])) + scope_drift_count
         active_model = model or detect_active_model()
+
+    _append_telemetry_history(
+        traj_data=traj_data,
+        task_id=task_id,
+        task_title=task_title,
+        sprint_id=sprint_id,
+        agent_name=agent_name,
+        model=active_model,
+        attempts=attempts,
+        duration_sec=duration_sec,
+        useful_actions=useful_actions,
+        wasted_actions=wasted_actions,
+        prompt_tokens=prompt_tokens,
+        output_tokens=output_tokens,
+        cached_tokens=cached_tokens,
+        telemetry_source=telemetry_source,
+        scope_drift_count=scope_drift_count,
+        injected_rules=injected_rules,
+    )
 
     # Check if cognitive-rsi-ops cli is accessible and authentic
     cli_candidates = []

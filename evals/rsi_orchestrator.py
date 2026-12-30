@@ -66,6 +66,10 @@ def is_governance_exempt(file_path: str) -> bool:
     """Returns True if file_path is exempt from Scope Drift checks (including synced protocol files in consumer repos)."""
     if file_path in ALWAYS_ALLOWED_GOVERNANCE_FILES:
         return True
+    if fnmatch.fnmatch(file_path, "docs/handoffs/*"):
+        return True
+    if fnmatch.fnmatch(file_path, "docs/memory/*"):
+        return True
     if is_consumer_project():
         for pat in CONSUMER_SYNCED_PROTOCOL_PATTERNS:
             if file_path == pat or fnmatch.fnmatch(file_path, pat):
@@ -207,7 +211,7 @@ def run_evaluation(attempt: int, quick: bool = True) -> bool:
         return False
 
 def parse_active_tasks(include_just_closed: bool = True) -> list[dict]:
-    """Extracts currently active [-] tasks (or optionally the just-closed topmost [x] sprint task pre-commit) from docs/TASKS.md."""
+    """Extracts currently active [-] tasks (or optionally the most recently listed [x] sprint task pre-commit) from docs/TASKS.md."""
     if not TASKS_PATH.exists():
         return []
 
@@ -256,7 +260,7 @@ def parse_active_tasks(include_just_closed: bool = True) -> list[dict]:
     if active_tasks:
         return active_tasks
     if include_just_closed:
-        return closed_sprint_tasks[:1]
+        return closed_sprint_tasks[-1:]
     return []
 
 def parse_blocked_tasks() -> list[dict]:
@@ -476,7 +480,23 @@ def check_guardrails(strict_scope: bool = False) -> bool:
             else:
                 print(f"[OK] {mod.name}: {cnt}/{MAX_MODULE_LINES} lines")
 
-    # 3. Scope drift check against active [-] task in docs/TASKS.md
+    # 3. Project memory journal integrity check
+    try:
+        import memory_journal
+        if memory_journal.JOURNAL_PATH.exists():
+            mem_errors = memory_journal.validate_journal_path(memory_journal.JOURNAL_PATH)
+            if mem_errors:
+                for err in mem_errors[:10]:
+                    print(f"[FAIL] [Memory Journal] {err}")
+                passed = False
+            else:
+                mem_entries, _ = memory_journal.derive_entries()
+                print(f"[OK] docs/memory/journal.jsonl valid ({len(mem_entries)} entries)")
+    except Exception as exc:
+        print(f"[FAIL] [Memory Journal] Validation crashed: {exc}")
+        passed = False
+
+    # 4. Scope drift check against active [-] task in docs/TASKS.md
     scope_ok = check_scope_drift(strict=strict_scope)
     if not scope_ok:
         passed = False
@@ -636,6 +656,31 @@ def run_session_pulse() -> None:
         if pulse_sess.get("learning_review_pending") and pulse_sess.get("last_resolved_failures"):
             l_cnt = len(pulse_sess.get("last_resolved_failures", []))
             print(f"   [!] Learning   : {l_cnt} resolved failure(s) pending review -> python evals/memory_engine.py --propose")
+    except Exception:
+        pass
+
+    try:
+        import handoff_bus
+        ho = handoff_bus.summarize_handoffs()
+        if ho.get("total_threads", 0) > 0:
+            to_bits = ", ".join(
+                f"{cnt} to {dest}"
+                for dest, cnt in sorted(ho.get("open_by_to", {}).items(), key=lambda kv: (-kv[1], kv[0]))
+            ) or "none"
+            print(f"   Handoffs       : {ho['open']} open ({to_bits}) | {ho['resolved']} resolved | {ho['escalated']} escalated")
+    except Exception:
+        pass
+
+    try:
+        import memory_journal
+        mj = memory_journal.summarize_journal()
+        if mj.get("total", 0) > 0:
+            latest = mj.get("latest") or {}
+            print(
+                f"   Memory Journal : {mj['open']} open ({mj['open_decisions']} decisions, "
+                f"{mj['open_findings']} findings, {mj['open_questions']} questions) | {mj['total']} entries | "
+                f"last: {latest.get('id', '?')} [{latest.get('type', '?')}]"
+            )
     except Exception:
         pass
 
@@ -803,19 +848,135 @@ def run_dependency_cve_audit() -> tuple[str, str]:
     except Exception as e:
         return ("WARN", f"{pm} audit error: {e}")
 
-def run_sprint_gate() -> bool:
-    """Executes ONLY net-new sprint-end security & performance checks (no re-running passed task suites)."""
-    print("=== [RSI SPRINT-END SECURITY & PERFORMANCE GATE] ===")
-    passed = True
-
-    # 1. Dependency CVE Audit (net-new vs task evals)
+def build_sprint_gate_report() -> dict:
+    """Builds a deterministic sprint-end gate report consumable by CI/JSON/SARIF."""
     cve_status, cve_msg = run_dependency_cve_audit()
-    print(f"1. Dependency CVEs : [{cve_status}] {cve_msg}")
-    if cve_status == "FAIL":
-        passed = False
-
-    # 2. Heavy Public Assets (> 500 KB)
     heavy = audit_heavy_public_assets()
+    n1_hits = audit_n_plus_one_queries()
+    mod_files = get_modified_workspace_files()
+    ui_pages = [f for f in mod_files if f.startswith("src/app/") and f.endswith("page.tsx")]
+
+    passed = cve_status != "FAIL"
+    findings: list[dict] = []
+    if cve_status == "FAIL":
+        findings.append({
+            "rule_id": "RSI-GATE-DEPENDENCY-CVES",
+            "severity": "high",
+            "message": cve_msg,
+            "file": "",
+        })
+    for item in heavy:
+        findings.append({
+            "rule_id": "RSI-GATE-PUBLIC-ASSET",
+            "severity": "medium",
+            "message": f"Oversized public asset: {item['file']} ({item['size_kb']} KB)",
+            "file": item["file"],
+        })
+    for hit in n1_hits:
+        findings.append({
+            "rule_id": "RSI-GATE-DB-N-PLUS-ONE",
+            "severity": "medium",
+            "message": f"Potential awaited DB query inside loop: {hit['sample']}",
+            "file": hit["file"],
+            "line": hit.get("line", 1),
+        })
+    for page in ui_pages:
+        findings.append({
+            "rule_id": "RSI-GATE-LCP-ADVISORY",
+            "severity": "low",
+            "message": f"Review LCP for modified UI page: {page}",
+            "file": page,
+        })
+
+    return {
+        "schema_version": "1.0",
+        "gate": "sprint-end",
+        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "passed": passed,
+        "checks": {
+            "dependency_cves": {"status": cve_status, "message": cve_msg},
+            "public_assets": {"status": "WARN" if heavy else "OK", "count": len(heavy), "items": heavy},
+            "db_n_plus_one": {"status": "WARN" if n1_hits else "OK", "count": len(n1_hits), "items": n1_hits},
+            "ui_lcp": {"status": "INFO" if ui_pages else "OK", "count": len(ui_pages), "items": ui_pages},
+        },
+        "findings": findings,
+    }
+
+
+def build_sprint_gate_sarif(report: dict) -> dict:
+    """Projects the sprint-end gate report to SARIF 2.1.0."""
+    level_map = {"high": "error", "medium": "warning", "low": "note"}
+    results = []
+    for item in report.get("findings", []):
+        result = {
+            "ruleId": item.get("rule_id", "RSI-GATE-FINDING"),
+            "level": level_map.get(str(item.get("severity", "")).lower(), "warning"),
+            "message": {"text": item.get("message", "")},
+        }
+        if item.get("file"):
+            result["locations"] = [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": str(item["file"]).replace("\\", "/")},
+                        "region": {"startLine": int(item.get("line", 1) or 1)},
+                    }
+                }
+            ]
+        results.append(result)
+    rules = []
+    seen = set()
+    for item in report.get("findings", []):
+        rid = item.get("rule_id", "RSI-GATE-FINDING")
+        if rid not in seen:
+            seen.add(rid)
+            rules.append({
+                "id": rid,
+                "name": rid.replace("-", "").title(),
+                "shortDescription": {"text": "RSI sprint-end gate finding."},
+            })
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "rsi-sprint-gate",
+                        "version": str(report.get("schema_version", "1.0")),
+                        "rules": rules,
+                    }
+                },
+                "properties": {
+                    "passed": bool(report.get("passed", False)),
+                    "checks": report.get("checks", {}),
+                },
+                "results": results,
+            }
+        ],
+    }
+
+
+def run_sprint_gate(output_format: str = "text") -> bool:
+    """Executes ONLY net-new sprint-end security & performance checks (no re-running passed task suites)."""
+    report = build_sprint_gate_report()
+    passed = bool(report.get("passed", False))
+
+    if output_format == "json":
+        print(json.dumps(report, indent=2, ensure_ascii=True))
+        return passed
+    if output_format == "sarif":
+        print(json.dumps(build_sprint_gate_sarif(report), indent=2, ensure_ascii=True))
+        return passed
+
+    checks = report["checks"]
+    cve = checks["dependency_cves"]
+    heavy = checks["public_assets"]["items"]
+    n1_hits = checks["db_n_plus_one"]["items"]
+    ui_pages = checks["ui_lcp"]["items"]
+
+    print("=== [RSI SPRINT-END SECURITY & PERFORMANCE GATE] ===")
+    print(f"1. Dependency CVEs : [{cve['status']}] {cve['message']}")
+
     if heavy:
         print(f"2. Public Assets   : [WARN] {len(heavy)} oversized asset(s) (> 500 KB):")
         for item in heavy[:10]:
@@ -823,8 +984,6 @@ def run_sprint_gate() -> bool:
     else:
         print("2. Public Assets   : [OK] 0 oversized static assets (> 500 KB) in public/.")
 
-    # 3. Static N+1 Query Patterns in src/
-    n1_hits = audit_n_plus_one_queries()
     if n1_hits:
         print(f"3. DB N+1 Guard    : [WARN] {len(n1_hits)} potential awaited DB query inside for-loop:")
         for hit in n1_hits[:10]:
@@ -832,9 +991,6 @@ def run_sprint_gate() -> bool:
     else:
         print("3. DB N+1 Guard    : [OK] 0 obvious N+1 DB loop patterns detected in src/.")
 
-    # 4. Touched UI Pages LCP Check Advisory
-    mod_files = get_modified_workspace_files()
-    ui_pages = [f for f in mod_files if f.startswith("src/app/") and f.endswith("page.tsx")]
     if ui_pages:
         print(f"4. UI LCP Check    : [INFO] {len(ui_pages)} modified UI page(s) -> run DevTools/LCP check before final commit:")
         for up in ui_pages[:8]:
@@ -857,14 +1013,26 @@ def main():
     parser.add_argument("--rollover", action="store_true", help="Archive completed [x] sprint blocks from docs/TASKS.md to docs/archive/tasks/")
     parser.add_argument("--dry-run", action="store_true", help="Preview --rollover without modifying files")
     parser.add_argument("--sprint-gate", action="store_true", help="Run net-new sprint-end security (CVE) and performance (assets, N+1, LCP) gate")
+    parser.add_argument("--heartbeat", action="store_true", help="Run review-only cross-project rule convergence heartbeat")
+    parser.add_argument("--heartbeat-strict", action="store_true", help="Return non-zero from --heartbeat on high-severity convergence findings")
+    parser.add_argument("--format", choices=("text", "json", "sarif"), default="text", help="Output format for --sprint-gate and --heartbeat (default: text)")
     parser.add_argument("--sync-to", metavar="TARGET_DIR", help="Synchronize or update protocol engine into a target project workspace")
     parser.add_argument("--init-target", metavar="TARGET_DIR", help="Initialize protocol structure and sync into a new target project")
     parser.add_argument("--sync-targets", action="store_true", help="List locally registered consumer target projects")
     parser.add_argument("--sync-all", action="store_true", help="Synchronize protocol updates to all locally registered target projects")
     args = parser.parse_args()
 
+    if args.heartbeat:
+        from cognitive_heartbeat import run_convergence_heartbeat
+        ok, rendered = run_convergence_heartbeat(
+            output_format=args.format,
+            strict=args.heartbeat_strict,
+        )
+        print(rendered)
+        sys.exit(0 if ok else 1)
+
     if args.sprint_gate:
-        ok = run_sprint_gate()
+        ok = run_sprint_gate(output_format=args.format)
         sys.exit(0 if ok else 1)
 
     if args.sync_targets:

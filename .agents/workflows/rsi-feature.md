@@ -20,6 +20,7 @@ For `S`/`M`/`L`/`XL` tasks, follow these 4 sequential phases:
    - If `docs/TASKS.md` approaches 250 lines, run `python evals/rsi_orchestrator.py --rollover` to archive completed `[x]` sprint blocks into `docs/archive/tasks/`.
    - If the task is missing, formalize it immediately with ID, priority, `Target files`, and checkable criteria `[ ]`.
    - Update its status to `[-]` (In progress) in the Kanban and active section.
+   - Review durable project memory with `python evals/memory_journal.py list --open` (open decisions, findings, lessons, questions); honor prior decisions and follow up on `next_review` dates.
    - **Episodic Memory (IDE Artifact):** If the task requires multi-step planning or extended tracking, initialize a Markdown Artifact (`plan.md` or `task_tracking.md`) in the IDE's Brain directory. The artifact acts as an out-of-context visual board. Never dump full artifact contents into chat messages to conserve context tokens.
 
 2. **Stack Audit, Topological Map & Blast Radius:**
@@ -79,6 +80,8 @@ For `S`/`M`/`L`/`XL` tasks, follow these 4 sequential phases:
 2. If a recurring or structural lesson applies (skip one-off typos), load `python evals/memory_engine.py --persona meta`.
 3. Formulate a general, preventive 1-2 line rule (`- [R-DOM-XX] Always/Never...`) — preferring deterministic linters/tests over prose when automatable.
 4. **Anti-Bloat & Auto-Discovery (`< 80` lines):** Merge semantically overlapping rules first; if all rules are distinct and the module nears 80 lines, split into a new `.agents/rules/modules/<domain>.md` with an inline `<!-- triggers: kw1, kw2 -->` header (auto-discovered across `--sync-all` updates) and validate via `python evals/memory_engine.py --audit`.
+5. **Durable Decision & Lesson Memory:** Record the "why" that must outlive the chat: `python evals/memory_journal.py add --type LESSON --title "..." --summary "..." --rationale "..." [--rule-id R-DOM-XX]` or `decide --title "..." --summary "..." --rationale "..." --alternative "option::reason"`. When a previously logged finding/question/decision is fixed, close it with `resolve <MEM-ID> --status RESOLVED --ref <commit|HO-ID|task>`.
+6. **Pack Skill Outputs (when the project exposes RSI-aware skills):** Skills never edit `docs/TASKS.md` directly. Their `--tasks-out` backlog snippet is merged only after `python evals/rsi_orchestrator.py --rollover`; `--handoff-out` sidecars feed `python evals/handoff_bus.py emit --file <draft>`; `--journal-out` JSONL drafts are appended only after validation (`python evals/memory_journal.py append --file <drafts.jsonl>`).
 
 ---
 
@@ -88,7 +91,12 @@ For `S`/`M`/`L`/`XL` tasks, follow these 4 sequential phases:
    ```bash
    python evals/rsi_orchestrator.py --guardrail
    ```
-   Confirm `docs/TASKS.md` (`< 250L`), modules (`< 80L`), and Scope Guard (`git status` aligned with `Target files` in `docs/TASKS.md`).
+   Confirm `docs/TASKS.md` (`< 250L`), modules (`< 80L`), and Scope Guard (`git status` aligned with `Target files` in `docs/TASKS.md`). Then validate and render project memory:
+   ```bash
+   python evals/memory_journal.py validate
+   python evals/memory_journal.py render
+   ```
+   Resolve any memory entries completed by the task (`resolve <MEM-ID> --status RESOLVED --ref <commit|HO-ID|task>`) before closing.
 2. **Double Deterministic Check & Pre-Closure Quality Gate:**
    - Typecheck (0 errors) and Linter (0 errors / warnings).
    - **UI & Structural Gate:** Confirm any added/edited page inherits the canonical layout (`Header`/`Footer`), uses design-system tokens/primitives, and leaves 0 orphaned components after refactors (verify with `python evals/stack_inspector.py --impact <file>`).

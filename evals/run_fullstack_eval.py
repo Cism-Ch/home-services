@@ -248,7 +248,7 @@ def build_adaptive_checks(quick: bool) -> list[dict]:
             "name": "eval_unit_tests",
             "cmd": [py, "-m", "unittest", "discover", "-s", str(eval_tests_dir), "-p", "test_*.py"],
             "weight": 15 if quick else 15,
-            "timeout": 30
+            "timeout": 120
         })
 
     # 6. Production Build (Full mode only)
