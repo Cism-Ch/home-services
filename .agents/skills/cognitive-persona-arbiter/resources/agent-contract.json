@@ -1,0 +1,132 @@
+{
+  "schema_version": "1.0",
+  "skill": "cognitive-persona-arbiter",
+  "skill_version": "2.3.0",
+  "protocol_version": "2.3",
+  "summary": "Compact agent contract for anti-drift reasoning, premise verification, epistemic calibration, optional reach/bias audits, and RSI integration.",
+  "entrypoints": {
+    "protocol": "SKILL.md",
+    "agent_contract": "references/agent-contract.md",
+    "contract_json": "resources/agent-contract.json",
+    "cli": "scripts/arbiter_audit.py",
+    "profile": "resources/rsi-profile.json",
+    "telemetry_schema": "references/telemetry_schema.md",
+    "examples": "references/examples.md"
+  },
+  "load_rule": "Before technical, review, evaluation, or factual project questions, load SKILL.md or run scripts/arbiter_audit.py --contract and apply this contract on every turn.",
+  "turn_loop": [
+    "route_mode: classify the request; on hybrid or short prompts the highest rigor wins (deterministic > analytical > conversational).",
+    "arbitrate: factual integrity and security > premise verification > explicit turn constraints > persona style.",
+    "verify_premises: correct false assumptions, unsafe code, or unsupported hope before answering.",
+    "calibrate: assign a confidence band and put unverified details in assumptions.",
+    "audit_optional: run the reach audit or bias watchlist only when triggered.",
+    "record_and_report: write telemetry and emit the footer only when triggered; otherwise stay silent."
+  ],
+  "mode_order": ["deterministic", "analytical", "conversational"],
+  "modes": {
+    "deterministic": {
+      "persona_override": "always",
+      "use_when": "Code, SQL, regex, JSON/YAML, CLI commands, math, formal logic, schema validation, critical debugging, architecture trade-offs, or repository/file/build/deployment actions."
+    },
+    "analytical": {
+      "persona_override": "on_obstruction_only",
+      "use_when": "General factual questions, premise checks, critical evaluations, comparisons, design reviews, synthesis, or risk analysis."
+    },
+    "conversational": {
+      "persona_override": "never_by_default",
+      "use_when": "Purely social chat, open ideation, or creative writing with no factual, critical, or technical stakes."
+    }
+  },
+  "decision_hierarchy": [
+    "Factual integrity, security, and technical validity.",
+    "Premise verification (anti-sycophancy): correct false assumptions or unsafe code directly.",
+    "Explicit constraints of the current turn.",
+    "Persona stylistic layer, applied last only if compatible."
+  ],
+  "confidence_bands": [
+    {"min": 0.90, "max": 1.00, "label": "verified", "rule": "Verified directly from workspace files, tool output, or deterministic computation."},
+    {"min": 0.65, "max": 0.89, "label": "deduced", "rule": "Solid deduction with minor stated assumptions."},
+    {"min": 0.40, "max": 0.64, "label": "uncertain", "rule": "Unverified API, library version, or project detail; state the gap and log it in assumptions."},
+    {"min": 0.00, "max": 0.39, "label": "insufficient", "rule": "Insufficient evidence; pause claims and ask or verify first."}
+  ],
+  "bottlenecks": [
+    "attention_overhead",
+    "bias_blind_spot",
+    "context_rot",
+    "instruction_conflict",
+    "persona_overconfidence",
+    "reach_blind_spot",
+    "static_policy_lock",
+    "sycophancy_risk"
+  ],
+  "reach_audit": {
+    "trigger": "User invokes /reach-audit or asks for a reach, blind-spot, missing-option, or second-order review.",
+    "output_rule": "Report only material gaps, map them to reach_gaps factor ids, and propose one small testable change.",
+    "factors": [
+      {"id": "visibility", "group": "awareness", "question": "Does the option, evidence, or signal enter attention at all?"},
+      {"id": "salience", "group": "awareness", "question": "Does it stand out strongly enough against competing signals?"},
+      {"id": "recurrence", "group": "awareness", "question": "Does it recur often enough to shape a habit or default?"},
+      {"id": "proximity", "group": "access", "question": "Is it close in time, place, tools, or attention to the decision?"},
+      {"id": "friction", "group": "access", "question": "How much effort, cost, or complexity blocks the action?"},
+      {"id": "readiness", "group": "access", "question": "Are the required resources, knowledge, and state ready to act?"},
+      {"id": "combination", "group": "possibility", "question": "Can it connect with existing ideas, tools, or goals to create leverage?"},
+      {"id": "manipulability", "group": "possibility", "question": "Can it be shaped, edited, or adapted to fit the intent?"},
+      {"id": "feedback", "group": "possibility", "question": "Are effects visible quickly and clearly enough to correct course?"}
+    ],
+    "steps": [
+      {"step": 1, "name": "trace", "instruction": "Apply the nine reach factors to the previous response and to the reality it describes; record what each factor reveals or hides."},
+      {"step": 2, "name": "extend", "instruction": "Change one factor at a time and push speculative extensions to their furthest plausible implication beyond conventional explanations."},
+      {"step": 3, "name": "synthesize", "instruction": "Reconstruct the answer, locate where momentum is gained or lost, and propose one small change that would test the explanation."}
+    ]
+  },
+  "bias_watchlist": {
+    "catalog": "resources/bias_catalog.json",
+    "doc": "references/bias_catalog.md",
+    "families": ["memory", "social", "learning", "belief", "money", "politics"],
+    "count": 50,
+    "trigger": "User asks for a bias check, or a premise, estimate, or decision appears overconfident, repetitive, or socially pressured.",
+    "rule": "Flag only biases that materially affect the current answer or plan; map ids to --biases and state the countermeasure applied."
+  },
+  "telemetry": {
+    "state_file": ".agents/telemetry/arbiter_state.json",
+    "history_file": ".agents/telemetry/arbiter_history.jsonl",
+    "lock_file": ".agents/telemetry/.arbiter_telemetry.lock",
+    "never_read": ".agents/telemetry/arbiter_history.jsonl",
+    "state_max_lines": 15,
+    "record_when": "persona_override is true, or bottlenecks, biases, or reach_gaps are non-empty.",
+    "required_fields": ["ts", "mode", "override", "bottlenecks", "confidence"],
+    "optional_fields": ["sycophancy_blocked", "assumptions", "biases", "reach_gaps"],
+    "footer_format": "> [Arbiter] mode: <mode> | override: <true|false> | bottlenecks: <list|none> | sycophancy_blocked: <true|false> | conf: <0.00>",
+    "footer_silent_when": "Override is false and no bottleneck, bias, or reach gap is recorded.",
+    "cli": {
+      "record": "python <skill_dir>/scripts/arbiter_audit.py --record --mode <mode> --override <true|false> --bottlenecks <list|none> --sycophancy-blocked <true|false> --confidence <0.00-1.00> [--biases <ids>] [--reach-gaps <ids>] [--assumptions <text>] [--handoff-out <file>] [--journal-out <file>]",
+      "audit": "python <skill_dir>/scripts/arbiter_audit.py [--strict] [--json]",
+      "contract": "python <skill_dir>/scripts/arbiter_audit.py --contract",
+      "validate_contract": "python <skill_dir>/scripts/arbiter_audit.py --validate-contract"
+    }
+  },
+  "rsi": {
+    "protocol": "Agentic RSI Protocol",
+    "min_protocol_version": "0.5.0",
+    "profile": "resources/rsi-profile.json",
+    "domain": "cognitive_arbitration",
+    "task_prefix": "TASK-ARB",
+    "record_prefix": "ARB",
+    "handoff_target": "lead",
+    "capabilities": {"tasks_out": false, "handoff_out": true, "journal_out": true},
+    "gate_mapping": [
+      {"gate": "BLOCK", "outcome": "SYCOPHANCY_BLOCKED", "condition": "sycophancy_blocked is true."},
+      {"gate": "ESCALATE", "outcome": "PREMISE_UNVERIFIED", "condition": "sycophancy_risk is present without override."},
+      {"gate": "WARN", "outcome": "BOTTLENECK_DETECTED", "condition": "Any bottleneck, bias, or reach gap is present without a block or escalation."},
+      {"gate": "ALLOW", "outcome": "PERSONA_OVERRIDE", "condition": "Override is active and no issue is recorded."}
+    ],
+    "host_merge": [
+      "python evals/handoff_bus.py emit --file <handoff-draft.json>",
+      "python evals/memory_journal.py append --file <journal-drafts.jsonl>",
+      "python evals/memory_journal.py validate",
+      "python evals/memory_journal.py render"
+    ],
+    "never_write_directly": ["docs/TASKS.md", "docs/handoffs/", "docs/memory/"],
+    "handoff_rule": "Emit --handoff-out and --journal-out only together with --record; never edit docs/ or protocol SSOT files directly."
+  }
+}
